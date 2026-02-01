@@ -11,7 +11,7 @@ pub struct LocalArgs{
     pub url:Url,
     ///Path to save download.
     #[arg(short='o',value_parser=parse_output_path)]
-    pub output:PathBuf,
+    pub output:Option<PathBuf>,
     #[command(flatten)]
     pub http_args:HttpArgs,
     ///Transport to use for send and receiving data. It can be http/https.
