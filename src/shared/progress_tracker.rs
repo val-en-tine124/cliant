@@ -22,7 +22,7 @@ pub trait ProgressTracker: Send + Sync {
 
 pub struct CliProgressTracker {
     progress_bar: Arc<RwLock<ProgressBar>>,
-    download_path:PathBuf,
+    download_path:Option<PathBuf>,
     download_name:String,
     total_bytes: Option<usize>,
 }
@@ -31,12 +31,12 @@ impl CliProgressTracker {
     /// # Parameters
     /// * `total_bytes` - Total size of the download in bytes
     /// * `dowload_path` - Path to the download.
-    pub fn new(total_bytes: Option<usize>,download_path:PathBuf) -> Result<Self,CliantError> {
+    pub fn new(total_bytes: Option<usize>,download_path:Option<PathBuf>) -> Result<Self,CliantError> {
         let progress = ProgressBar::new(total_bytes.unwrap_or(0) as u64);
         progress.set_style(ProgressStyle::with_template("[{elapsed_precise}] {bar:40.cyan/blue} {bytes}/{total_bytes} ({bytes_per_sec}) \n\n {msg}")
     .unwrap()
     .progress_chars("##-"));
-        let download_name=download_path.file_name().ok_or(CliantError::ParseError(format!("Invalid download path {}, can't get file name",download_path.display())))?.to_string_lossy().to_string();
+        let download_name=download_path.clone().unwrap_or("".into()).file_name().unwrap_or_default().to_string_lossy().to_string();
         Ok(Self {
             progress_bar: Arc::new(RwLock::new(progress)),
             download_path,
@@ -58,7 +58,7 @@ impl ProgressTracker for CliProgressTracker {
         let colored_string = format!(
             "\n Download '{}' Completed.\n File path: {}\n",
             self.download_name,
-            self.download_path.display()
+            self.download_path.clone().unwrap_or("".into()).display()
         )
         .purple();
 
