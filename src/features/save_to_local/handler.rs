@@ -30,17 +30,22 @@
 use std::path::PathBuf;
 
 use super::cli::LocalArgs;
+use crate::shared::errors::CliantError;
 use crate::shared::fs::FsOps;
-use crate::shared::fs::local::LocalFsBuilder;
+use crate::shared::fs::local::{LocalFsBuilder, WriteToStdout};
 use crate::shared::network::{
     DataTransport,
     factory::{TransportType, handle_http},
 };
 use crate::shared::progress_tracker::{CliProgressTracker, ProgressTracker};
 use anyhow::{Context, Result};
-use tokio_stream::StreamExt;
-use tracing::{debug, error, info, instrument, trace};
+use bytes::Bytes;
 use tokio::time;
+use tokio_stream::{StreamExt,Stream};
+use tracing::{debug, error, info, instrument, trace};
+use url::Url;
+
+
 /// Downloads a file from an HTTP(S) URL and saves it to the local filesystem.
 ///
 /// This is the main entry point for the `save_to_local` feature. It coordinates
@@ -88,47 +93,67 @@ pub async fn handle(args: LocalArgs) -> Result<()> {
     let file_path = args.output;
     let url = args.url;
     let http_args = args.http_args;
-
-    // Extract file name from path
-    // Using file_name (not full path) because opendal appends path to root directory
-    let file_name: PathBuf = file_path
-        .file_name()
-        .context(format!(
-            "Final component of {} is not a file",
-            file_path.display()
-        ))?
-        .into();
-
-    // Get parent directory for file storage
-    let file_parent_dir = file_path
-        .parent()
-        .context(format!(
-            "Can't determine parent directory of: {}",
-            file_path.display()
-        ))?
-        .to_path_buf();
-
-    debug!("File path: {:?}", file_path);
-    debug!("File parent directory: {:?}", file_parent_dir);
-
     // Initialize transport layer
     let transport = match args.transport {
-        TransportType::Http => handle_http(http_args, &TransportType::Http),
+        TransportType::Http => {
+            handle_http(http_args, &TransportType::Http)
+        }
     }?;
+// Retrieve remote file metadata and initialize tracking
+        let stream_result = transport.receive_data(url.clone()).await;
+        let total_bytes = transport.total_bytes(url.clone()).await?;
+        let tracker =
+            CliProgressTracker::new(total_bytes, file_path.clone())?;
+            
+    if let Some(file_path) = file_path {
+        // Extract file name from path
+        // Using file_name (not full path) because opendal appends path to root directory
+        let file_name: PathBuf = file_path
+            .file_name()
+            .context(format!(
+                "Final Path component of {} is not a file",
+                file_path.display()
+            ))?
+            .into();
 
-    // Create local filesystem writer with proper resource management
-    let fs_writer = LocalFsBuilder::new()
-        .file_name(file_name)
-        .root_path(file_parent_dir)
-        .build()
-        .await?;
+        // Get parent directory for file storage
+        let file_parent_dir = file_path
+            .parent()
+            .context(format!(
+                "Can't determine parent directory of: {}",
+                file_path.display()
+            ))?
+            .to_path_buf();
 
-    // Retrieve remote file metadata and initialize tracking
-    let stream_result = transport.receive_data(url.clone()).await;
-    let total_bytes = transport.total_bytes(url.clone()).await?;
-    let tracker = CliProgressTracker::new(total_bytes, file_path.clone())?;
+        debug!("File path: {:?}", file_path);
+        debug!("File parent directory: {:?}", file_parent_dir);
 
-    // Stream and write data with proper error handling and cleanup
+        
+
+        // Create local filesystem writer with proper resource management
+        let fs_writer = LocalFsBuilder::new()
+            .file_name(file_name)
+            .root_path(file_parent_dir)
+            .build()
+            .await?;
+
+        write_to_io(url.clone(),Some(file_path),stream_result,fs_writer,tracker).await?;
+
+        
+    } else {
+        let writer_handle=WriteToStdout::new();
+        write_to_io(url, file_path, stream_result, writer_handle, tracker).await?;
+    }
+
+    
+
+    Ok(())
+}
+
+async fn write_to_io<H>(url:Url,file_path:Option<PathBuf>,stream_result:Result<impl Stream<Item = Result<Bytes, CliantError>> + Unpin, CliantError>,writer_handle:H,tracker:CliProgressTracker,)->Result<()>
+    where H:FsOps,
+{
+                // Stream and write data with proper error handling and cleanup
     // RAII ensures fs_writer is cleaned up even if errors occur
     match stream_result {
         Ok(mut stream) => {
@@ -137,40 +162,38 @@ pub async fn handle(args: LocalArgs) -> Result<()> {
             while let Some(bytes) = stream.try_next().await? {
                 let bytes_size = bytes.len();
                 tracker.update(bytes_size).await; // call the update function before append_bytes to reflect actual network speed.
-                trace!(
-                    "Writing {} bytes to {:?}",
-                    bytes_size,
-                    file_path
-                );
-                fs_writer.append_bytes(bytes).await?; // If tracker.update was called here it will reflect file system write speed. 
-                
+                trace!("Writing {} bytes to {:?} ...", bytes_size, file_path.clone().unwrap_or("Stdio".into()));
+                writer_handle.append_bytes(bytes).await?; // If tracker.update was called here it will reflect file system write speed. 
             }
-            let elapsed =instant.elapsed();
-            info!("Download streaming completed, file fully downloaded in {} secs or {}ms .",elapsed.as_secs(),elapsed.as_millis());
+            let elapsed = instant.elapsed();
+            info!(
+                "Download streaming completed, file fully downloaded in {} secs or {} ms .",
+                elapsed.as_secs(),
+                elapsed.as_millis()
+            );
             // Explicit resource cleanup: flush buffers and close file handle
-            fs_writer.close_fs().await;
+            writer_handle.close_handle().await;
         }
 
         Err(err) => {
             error!("Failed to stream data from {}: {}", url, err);
             // Ensure cleanup even on error - critical for resource management
-            fs_writer.close_fs().await;
+            writer_handle.close_handle().await;
             return Err(err).context(format!("Failed to download from {url}"));
         }
     }
 
     // Finalize progress tracker and display completion info
     tracker.finish().await;
-
     Ok(())
-}
+    }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::shared::network::http::config::HttpArgs;
-    use tokio::fs;
     use async_tempfile::TempDir;
+    use tokio::fs;
 
     /// Test downloading a file to a valid path
     #[tokio::test]
@@ -182,7 +205,7 @@ mod tests {
         let args = LocalArgs {
             url: link,
             http_args: HttpArgs::default(),
-            output: output_path.clone(),
+            output: Some(output_path.clone()),
             transport: TransportType::Http,
         };
 
@@ -208,7 +231,7 @@ mod tests {
         let args = LocalArgs {
             url: link,
             http_args: HttpArgs::default(),
-            output: PathBuf::from("/"),
+            output: Some(PathBuf::from("/")),
             transport: TransportType::Http,
         };
 
@@ -218,10 +241,7 @@ mod tests {
             "Should fail with invalid path (no file name)"
         );
         assert!(
-            result
-                .unwrap_err()
-                .to_string()
-                .contains("is not a file"),
+            result.unwrap_err().to_string().contains("is not a file"),
             "Error message should indicate file name issue"
         );
 
@@ -242,7 +262,7 @@ mod tests {
         let args = LocalArgs {
             url: link,
             http_args: HttpArgs::default(),
-            output: output_path.clone(),
+            output: Some(output_path.clone()),
             transport: TransportType::Http,
         };
 
@@ -262,13 +282,14 @@ mod tests {
     async fn test_resource_cleanup_on_invalid_domain() -> anyhow::Result<()> {
         let temp_dir = TempDir::new().await?;
         let output_path = temp_dir.dir_path().join("test_cleanup.bin");
-        let invalid_link =
-            url::Url::parse("http://invalid-nonexistent-domain-12345.local/file.zip")?;
+        let invalid_link = url::Url::parse(
+            "http://invalid-nonexistent-domain-12345.local/file.zip",
+        )?;
 
         let args = LocalArgs {
             url: invalid_link,
             http_args: HttpArgs::default(),
-            output: output_path.clone(),
+            output: Some(output_path.clone()),
             transport: TransportType::Http,
         };
 
@@ -300,7 +321,7 @@ mod tests {
         let args = LocalArgs {
             url: link,
             http_args,
-            output: output_path.clone(),
+            output: Some(output_path.clone()),
             transport: TransportType::Http,
         };
 
@@ -323,7 +344,7 @@ mod tests {
         let args = LocalArgs {
             url: link,
             http_args: HttpArgs::default(),
-            output: bad_path,
+            output: Some(bad_path),
             transport: TransportType::Http,
         };
 
@@ -346,7 +367,7 @@ mod tests {
         let args = LocalArgs {
             url: link,
             http_args: HttpArgs::default(),
-            output: output_path.clone(),
+            output: Some(output_path.clone()),
             transport: TransportType::Http,
         };
 
@@ -373,7 +394,7 @@ mod tests {
         let args = LocalArgs {
             url: link,
             http_args: HttpArgs::default(),
-            output: output_path,
+            output: Some(output_path),
             transport: TransportType::Http,
         };
 
@@ -395,7 +416,7 @@ mod tests {
         let args = LocalArgs {
             url: link.clone(),
             http_args: HttpArgs::default(),
-            output: output_path,
+            output: Some(output_path),
             transport: TransportType::Http,
         };
 
