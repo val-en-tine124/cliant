@@ -2,7 +2,9 @@
 use bytes::Bytes;
 use opendal::{Operator, Writer, services};
 use std::{path::PathBuf, sync::Arc};
-use tokio::sync::Mutex;
+use tokio::{self, sync::Mutex, io,io::{AsyncWriteExt,Stdout}};
+
+
 use tracing::{debug, error, instrument::{self, WithSubscriber}, trace,};
 
 use crate::shared::{errors::CliantError, fs::FsOps};
@@ -70,14 +72,12 @@ impl FsOps for LocalFs {
         trace!("Wrote {} successfully to handle.",byte_length);
         Ok(())
     }
-}
 
-impl LocalFs {
     ///Call this method after appending every chunk of bytes.
     ///this method will flush the in-memory buffer to the File system.
     #[forbid(dead_code)]
     #[tracing::instrument(name="close_file_handle",skip(self))]
-    pub async fn close_fs(&self) {
+    async fn close_handle(&self) {
         let mut writer = self.writer.lock().await;
         debug!("Closing File handle,flushing in-memory buffers...");
         if let Err(err) = writer.close().await {
@@ -85,6 +85,28 @@ impl LocalFs {
                 "Can't close opendal writer while dropping LocalFs an error occurred, writer has been closed already. :{err}"
             );
         }
+    }
+}
+
+pub struct WriteToStdout{
+    stdout:Mutex<Stdout>,
+}
+impl WriteToStdout{
+    pub fn new()->Self{
+        let stdout= Mutex::new(io::stdout());
+        Self{
+            stdout
+        }
+    }
+}
+impl FsOps for WriteToStdout{
+    async fn append_bytes(&self,bytes:Bytes)->Result<(),CliantError> {
+        self.stdout.lock().await.write_all(&bytes).await?;
+        
+        Ok(())
+    }
+    async fn close_handle(&self){
+        self.stdout.lock().await.flush(); // Make sure  buffer has been emptied into the stdout
     }
 }
 
@@ -117,7 +139,7 @@ async fn test_local_fs() -> anyhow::Result<()> {
         task.await?;
     }
 
-    localfs_arc.close_fs().await; // close writer and flush buffer after all write tasks have been completed
+    localfs_arc.close_handle().await; // close writer and flush buffer after all write tasks have been completed
 
     Ok(())
 }
