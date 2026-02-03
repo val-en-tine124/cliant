@@ -13,6 +13,7 @@ keywords    = ["download","data"]
 [features]
 local=["dep:reqwest","dep:reqwest-tracing","dep:reqwest-retry","dep:reqwest-middleware"]
 default=["local"]
+#tor=["dep:artiqwest"]
 all=["local"]
 
 
@@ -48,6 +49,7 @@ secrecy = "0.10.3"
 path-clean = "1.0.1"
 tracing-indicatif = "0.3.14"
 shellexpand = "3.1.1"
+artiqwest = {version="0.2.3"}#optional=true
 
 
 [dev-dependencies]
