@@ -191,7 +191,7 @@ async fn write_to_io<H>(url:Url,file_path:Option<PathBuf>,stream_result:Result<i
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shared::network::http::config::HttpArgs;
+    use crate::shared::network::config::HttpArgs;
     use async_tempfile::TempDir;
     use tokio::fs;
 

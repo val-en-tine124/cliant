@@ -2,7 +2,7 @@ use std::path::{Component, PathBuf};
 use url::Url;
 use path_clean::PathClean;
 use clap::{Parser,command,arg};
-use crate::shared::network::{http::config::HttpArgs,factory::TransportType};
+use crate::shared::network::{config::HttpArgs,factory::TransportType};
 
 #[derive(Clone,Debug,Parser)]
 pub struct LocalArgs{
