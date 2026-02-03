@@ -1,19 +1,21 @@
 use std::time::Duration;
-use secrecy::{ExposeSecret, SecretString};
-use tracing::{debug, info, trace, warn};
+use tokio::sync::mpsc::channel;
+use tokio_stream::{Stream, wrappers::ReceiverStream};
 use anyhow::{Context, Result};
 use reqwest_tracing::TracingMiddleware;
-use tokio::sync::mpsc::channel;
+use secrecy::{ExposeSecret, SecretString};
+use tracing::{debug, info, trace, warn};
 use tracing::{error, instrument};
-
-use super::http::config::HttpArgs;
-use crate::shared::{errors::CliantError, network::DataTransport};
 use bytes::Bytes;
 use reqwest::{Client, header::CONTENT_LENGTH};
 use reqwest_middleware::{ClientBuilder, ClientWithMiddleware};
 use reqwest_retry::{RetryTransientMiddleware, policies::ExponentialBackoff};
-use tokio_stream::{Stream, wrappers::ReceiverStream};
-pub mod config;
+
+
+
+use super::config::HttpArgs;
+use crate::shared::{errors::CliantError, network::DataTransport};
+
 
 pub struct HttpAdapter {
     client: ClientWithMiddleware,
@@ -132,6 +134,8 @@ impl DataTransport for HttpAdapter {
 
     }
 }
+
+
 
 #[tokio::test]
 async fn test_download() -> Result<()> {
