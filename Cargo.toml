@@ -13,7 +13,6 @@ keywords    = ["download","data"]
 [features]
 local=["dep:reqwest","dep:reqwest-tracing","dep:reqwest-retry","dep:reqwest-middleware"]
 default=["local"]
-#tor=["dep:artiqwest"]
 all=["local"]
 
 
@@ -49,6 +48,16 @@ secrecy = "0.10.3"
 path-clean = "1.0.1"
 tracing-indicatif = "0.3.14"
 shellexpand = "3.1.1"
+rustls = "0.23.36"
+tokio-rustls = "0.26.4"
+webpki-roots = "1.0.4"
+hyper = {version = "1.8.1" ,features = ["client","http1"] }
+hyper-util = "0.1.19"
+
+tor-rtcompat = { version = "0.32.0", features = ["tokio"] }
+arti-client = { version="0.32.0" ,features = ["rustls","tokio"] }
+http-body-util = "0.1.3"
+rustls-pki-types = "1.13.2"
 
 
 [dev-dependencies]
