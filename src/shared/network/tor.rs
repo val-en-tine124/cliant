@@ -23,11 +23,12 @@ use tokio_rustls::TlsConnector;
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 const CHANNEL_BUFFER_SIZE: usize = 256;
 
-///This trait has no method and is meant to prevent compiler error msg two none auto traits in trait object
+///This trait has no method and is meant to prevent compiler error msg "two none auto traits in trait object"
 trait TorAsyncReadWrite:AsyncRead + AsyncWrite + Unpin + Send{
 
 }
 
+// Implement trait for my types to prevent compiler error msg "two none auto traits in trait object"
 impl TorAsyncReadWrite for DataStream{}
 
 impl<T:TorAsyncReadWrite> TorAsyncReadWrite for TlsStream<T>{}
@@ -71,7 +72,7 @@ impl TorAdapter{
         Ok(tor_client)
     }
 
-    /// Create a new TorAdapter with custom timeout
+    /// Create a new `TorAdapter` with custom timeout
     #[instrument(name = "new_tor_http_adapter_with_timeout", skip(timeout))]
     pub async fn with_timeout(timeout: Duration) -> Result<Self,CliantError> {
         info!("Creating new TorAdapter with timeout: {:?}", timeout);
@@ -114,7 +115,7 @@ impl TorAdapter{
             .await
             .map_err(|_| {
                 error!("Connection timeout to {}:{} after {:?}", host, port, self.timeout);
-                CliantError::TorClient(format!("Connection timeout to {}:{}", host, port))
+                CliantError::TorClient(format!("Connection timeout to {host}:{port}"))
             })?
             .map_err(|e| {
                 error!("Failed to connect through Tor to {}:{}: {}", host, port, e);
@@ -199,7 +200,7 @@ impl TorAdapter{
         tokio::task::spawn(async move {
             let _enter = span.enter();
             match conn.await {
-                Ok(_) => debug!("HTTP connection closed cleanly"),
+                Ok(()) => debug!("HTTP connection closed cleanly"),
                 Err(e) => error!("HTTP connection error: {}", e),
             }
         });
@@ -241,125 +242,224 @@ impl TorAdapter{
 }
 
 impl DataTransport for TorAdapter {
-    async fn receive_data(&self,source:Url) -> Result<impl Stream<Item = Result<Bytes,CliantError>>+Unpin,CliantError>{
+    #[instrument(name = "receive_data", skip(self), fields(url = %source))]
+    async fn receive_data(
+        &self,
+        source: Url,
+    ) -> Result<impl Stream<Item = Result<Bytes, CliantError>> + Unpin, CliantError> {
+        info!("Starting data download from {}", source);
 
-        let host = source.domain().context(format!("Url '{}' has no url domain component.",source.clone()))?;
-        let port = if source.scheme() == "https"{443u16}else{80}; // HTTPS; this incomplete add extra code for raw HTTPS handling.
+        let host = source
+            .domain()
+            .context(format!("URL '{source}' has no domain component"))?;
 
-        // ── 2. Open an anonymous Tor circuit to the target ────────────────────
-        let data_stream = self.tor_client.connect((host, port)).await.map_err(|e| CliantError::TorClient(e.to_string()))?;
+        let use_tls = source.scheme() == "https";
+        let port = if use_tls { 443u16 } else { 80u16 };
 
-        // ── 3. TLS handshake over the Tor stream (rustls) ─────────────────────
-        let connector = TlsConnector::from(Self::tls_config());
+        debug!(
+            "Connection parameters - Host: {}, Port: {}, TLS: {}",
+            host, port, use_tls
+        );
 
-        // ServerName is used for both SNI and post-handshake certificate verification.
-        let server_name = ServerName::try_from(host).map_err(|e| CliantError::TorClient(e.to_string()))?.to_owned();
-        let tls_stream = connector.connect(server_name, data_stream).await?;
+        // Establish connection (HTTP or HTTPS)
+        let io = self.establish_connection(host, port, use_tls).await?;
 
-        // ── 4. Wrap for hyper and do the HTTP/1.1 handshake ───────────────────
-        let io = TokioIo::new(tls_stream);
-        let (mut sender, conn) = hyper::client::conn::http1::handshake(io).await.map_err(|e| CliantError::TorClient(e.to_string()))?;
+        // Send GET request
+        let res = self
+            .send_request(io, Method::GET, source.as_str(), host, Empty::<Bytes>::new())
+            .await?;
 
-        // hyper requires the connection to be driven in the background.
-        tokio::task::spawn(async move {
-            if let Err(e) = conn.await {
-                error!("hyper connection error: {e}");
-            }
-        });
-
-        // ── 5. Send the GET request ───────────────────────────────────────────
-        let req = Request::builder()
-            .uri(source.to_string())
-            .header(hyper::header::HOST, host)
-            .body(Empty::<Bytes>::new()).map_err(|e| CliantError::TorClient(e.to_string()))?;
-
-        let res = sender.send_request(req).await.map_err(|e| CliantError::TorClient(e.to_string()))?;
-        debug!("Status : {}", res.status());
-        debug!("Headers: {:?}", res.headers());
-
-        // ── 6. Stream the response body — nothing buffered in full ───────────
+        // ── 6. Stream the response body ───────────────────────────────────────
         let mut body = res.into_body();
-        
+        let (tx, rx) = channel(CHANNEL_BUFFER_SIZE);
 
-        let (tx,rx) = channel(256); // I use 256 limit for backpressure.
+        // Spawn task to stream the body (prevents channel from closing early)
+        let span = Span::current();
+        tokio::spawn(async move {
+            let _enter = span.enter();
+            let mut total_bytes = 0usize;
+            let mut chunk_count = 0usize;
 
-        while let Some(frame_result) = body.frame().await {
-            let frame = frame_result.map_err(|e| CliantError::TorClient(e.to_string()))?;
+            while let Some(frame_result) = body.frame().await {
+                match frame_result {
+                    Ok(frame) => {
+                        // Only process data frames
+                        if let Some(data) = frame.data_ref() {
+                            total_bytes += data.len();
+                            chunk_count += 1;
+                            
+                            if chunk_count.is_multiple_of(100) {
+                                debug!(
+                                    "Received {} chunks, {} bytes total",
+                                    chunk_count, total_bytes
+                                );
+                            }
 
-            // Data frames carry the actual payload bytes.
-            // Trailer frames (if any) have no data_ref() — skip or inspect as needed.
-            if let Some(data) = frame.data_ref() {
-                tx.send(Ok(data.clone())).await.map_err(|e| CliantError::TorClient(e.to_string()))?;
+                            // Send chunk to receiver
+                            if tx.send(Ok(data.clone())).await.is_err() {
+                                warn!("Receiver dropped, stopping stream");
+                                break;
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        error!("Frame receive error: {}", e);
+                        let _ = tx
+                            .send(Err(CliantError::TorClient(format!("Frame error: {e}"))))
+                            .await;
+                        break;
+                    }
+                }
             }
-        }
+
+            info!(
+                "Data stream completed - Total: {} bytes in {} chunks",
+                total_bytes, chunk_count
+            );
+        });
 
         Ok(ReceiverStream::new(rx))
     }
-    async fn total_bytes(&self,source:Url)->Result<Option<usize>,CliantError>{
-        
+    #[instrument(name = "total_bytes", skip(self), fields(url = %source))]
+    async fn total_bytes(&self, source: Url) -> Result<Option<usize>, CliantError> {
+        info!("Fetching content length from {}", source);
 
-        let host = source.domain().context(format!("Url '{}' has no url domain component.",source.clone()))?;
-        let port = if source.scheme() == "https"{443u16}else{80}; // HTTPS
+        let host = source
+            .domain()
+            .context(format!("URL '{source}' has no domain component"))?;
 
-        // ── 2. Open an anonymous Tor circuit to the target ────────────────────
-        let data_stream = self.tor_client.connect((host, port)).await.map_err(|e| CliantError::TorClient(e.to_string()))?;
+        let use_tls = source.scheme() == "https";
+        let port = if use_tls { 443u16 } else { 80u16 };
 
-        // ── 3. TLS handshake over the Tor stream (rustls) ─────────────────────
-        let connector = TlsConnector::from(Self::tls_config());
-        
-        // ServerName is used for both SNI and post-handshake certificate verification.
-        let server_name = ServerName::try_from(host).map_err(|e| CliantError::TorClient(e.to_string()))?.to_owned();
-        let tls_stream = connector.connect(server_name, data_stream).await?;
+        debug!(
+            "Connection parameters - Host: {}, Port: {}, TLS: {}",
+            host, port, use_tls
+        );
 
-        // ── 4. Wrap for hyper and do the HTTP/1.1 handshake ───────────────────
-        let io = TokioIo::new(tls_stream);
-        let (mut sender, conn) = hyper::client::conn::http1::handshake(io).await.map_err(|e| CliantError::TorClient(e.to_string()))?;
+        // Establish connection (HTTP or HTTPS)
+        let io = self.establish_connection(host, port, use_tls).await?;
 
-        // hyper requires the connection to be driven in the background.
-        tokio::task::spawn(async move {
-            if let Err(e) = conn.await {
-                error!("hyper connection error: {e}");
+        // Send HEAD request
+        let res = self
+            .send_request(io, Method::HEAD, source.as_str(), host, Empty::<Bytes>::new())
+            .await?;
+
+        // Extract Content-Length header
+        let file_size = res
+            .headers()
+            .get(hyper::header::CONTENT_LENGTH)
+            .map(|v| -> Result<usize> {
+                let size_str = v
+                    .to_str()
+                    .context("Invalid Content-Length header encoding")?;
+                let size = size_str
+                    .parse::<usize>()
+                    .context("Failed to parse Content-Length as usize")?;
+                Ok(size)
+            });
+
+        match file_size {
+            None => {
+                info!("No Content-Length header present");
+                Ok(None)
             }
-        });
+            Some(Ok(size)) => {
+                info!("Content length: {} bytes ({:.2} MB)", size, size as f64 / 1_048_576.0);
+                Ok(Some(size))
+            }
+            Some(Err(e)) => {
+                error!("Failed to parse Content-Length,originated from tor client: {}", e);
+                Err(CliantError::ParseError(format!(
+                    "Content-Length parse error, originated from tor client: {e}"
+                )))
+            }
+        }
+    }
 
-        // ── 5. Send the GET request ───────────────────────────────────────────
-        let req = Request::builder()
-            .uri(source.to_string())
-            .method(Method::HEAD)
-            .header(hyper::header::HOST, host)
-            .body(Empty::<Bytes>::new()).map_err(|e| CliantError::TorClient(e.to_string()))?;
 
-        let res = sender.send_request(req).await.map_err(|e| CliantError::TorClient(e.to_string()))?;
-        debug!("Status : {}", res.status());
-        debug!("Headers: {:?}", res.headers());
+}
 
-        // ── 6. Stream the response body — nothing buffered in full ───────────
-        let file_size = res.headers().get(hyper::header::CONTENT_LENGTH).map(|v| -> Result<usize> {Ok(v.to_str()?.parse::<usize>()?)});
-        match file_size{
-            None => Ok(None),
-            Some(Ok(size))=> {Ok(Some(size))},
-            Some(Err(e)) => {Err(CliantError::TorClient(e.to_string()))}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Initialize tracing for tests
+    fn init_tracing() {
+        let _ = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_test_writer()
+            .try_init();
+    }
+
+    #[tokio::test]
+    async fn test_tor_data_transport_http() -> Result<()> {
+        init_tracing();
+
+        let tor = TorAdapter::with_timeout(Duration::from_secs(60)).await?;
+        let source = Url::parse("http://speedtest.tele2.net/1MB.zip")?;
+
+        // Get file size
+        let size = tor.total_bytes(source.clone()).await?;
+        println!("Size of download is {} bytes", size.unwrap_or(0));
+
+        // Note: 1MB.zip is 1,048,576 bytes (1024 * 1024), not 1024 bytes
+        assert_eq!(Some(1_048_576), size);
+
+        // Stream the data
+        let mut data_stream = tor.receive_data(source).await?;
+        let mut total_received = 0;
+
+        while let Some(chunk) = data_stream.next().await {
+            match chunk {
+                Ok(value) => {
+                    total_received += value.len();
+                    if total_received % 100_000 < value.len() {
+                        println!("Received {total_received} bytes so far...");
+                    }
+                }
+                Err(err) => {
+                    eprintln!("Error while receiving chunk: {err}");
+                    return Err(err.into());
+                }
+            }
+        }
+
+        println!("Total received: {total_received} bytes");
+        assert_eq!(size.unwrap(), total_received);
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_https_connection() -> Result<()> {
+        init_tracing();
+
+        let tor = TorAdapter::with_timeout(Duration::from_secs(60)).await?;
+        
+        // Test with HTTPS URL
+        let source = Url::parse("https://www.example.com/")?;
+
+        let mut data_stream = tor.receive_data(source).await?;
+        let mut received_any = false;
+
+        // Just verify we can receive some data over HTTPS
+        let chunk = data_stream.next().await; 
+        match chunk{
+            Some(Ok(value)) =>{
+                
+                received_any = true;
+                println!("Received {} bytes over HTTPS", value.len());
+            
+                
+            }
+            None=>eprintln!("No data recieved over HTTPS"),
+            Some(Err(err))=>{
+                eprintln!("HTTPS Error: {err}");        
+            }
         }
         
+
+        assert!(received_any, "Should have received some data over HTTPS");
+        Ok(())
     }
-
-
-}
-
-#[tokio::test]
-async fn test_tor_data_transport()->Result<()>{
-    let tor=TorAdapter::new().await?;
-    let source = Url::parse("http://speedtest.tele2.net/1MB.zip")?;
-    let size = tor.total_bytes(source.clone()).await?;
-    println!("Size of download is {}",size.unwrap_or(0));
-    assert_eq!(Some(1024),size);
-    let mut data_stream=tor.receive_data(source).await?;
-    while let Some(chunk) = data_stream.next().await{
-        match chunk{
-            Ok(value) => println!("{value:?}"),
-            Err(err)=> println!("Err while recieving chunk {err}"),
-        }
-    }
-
-    Ok(())
-}
