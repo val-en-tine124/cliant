@@ -463,3 +463,20 @@ mod tests {
         assert!(received_any, "Should have received some data over HTTPS");
         Ok(())
     }
+
+
+    #[tokio::test]
+    async fn test_head_request() -> Result<()> {
+        init_tracing();
+
+        let tor = TorAdapter::with_timeout(Duration::from_secs(60)).await?;
+        let source = Url::parse("http://speedtest.tele2.net/1MB.zip")?;
+
+        let size = tor.total_bytes(source).await?;
+        
+        assert!(size.is_some(), "Should have Content-Length header");
+        assert_eq!(Some(1_048_576), size);
+
+        Ok(())
+    }
+}
