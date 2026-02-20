@@ -20,8 +20,8 @@ use tokio_rustls::client::TlsStream;
 use rustls_pki_types::ServerName;
 use tokio_rustls::TlsConnector;
 
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
-const CHANNEL_BUFFER_SIZE: usize = 256;
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(250); // Make the tor bootstrap timeout explicit, to prevent early timeout.
+const CHANNEL_BUFFER_SIZE: usize = 256; // Create default  buffer size for backpressure
 
 ///This trait has no method and is meant to prevent compiler error msg "two none auto traits in trait object"
 trait TorAsyncReadWrite:AsyncRead + AsyncWrite + Unpin + Send{
@@ -395,8 +395,8 @@ mod tests {
     #[tokio::test]
     async fn test_tor_data_transport_http() -> Result<()> {
         init_tracing();
-
-        let tor = TorAdapter::with_timeout(Duration::from_secs(60)).await?;
+        
+        let tor = TorAdapter::with_timeout(Duration::from_secs(270)).await?;
         let source = Url::parse("http://speedtest.tele2.net/1MB.zip")?;
 
         // Get file size
