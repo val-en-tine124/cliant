@@ -6,9 +6,12 @@ use crate::shared::errors::CliantError;
 
 #[cfg(feature="local")]
 pub mod http;
-pub mod tor;
+
 pub mod config;
 pub mod factory;
+
+#[cfg(feature="tor")]
+pub mod tor;
 
 
 pub trait DataTransport:Send+Sync{
