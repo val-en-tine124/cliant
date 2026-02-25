@@ -3,7 +3,7 @@ This script should be in a features folder.
 """
 import sys
 from pathlib import Path
-features_files=["mod.rs","cli.rs","handler.rs",]
+features_files=["mod.rs","fs.rs","cli.rs","handler.rs",]
 
 def create_features(feature_name:str):
     cwd=Path.cwd()
