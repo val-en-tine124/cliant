@@ -2,8 +2,10 @@ use std::path::{Component, PathBuf};
 use url::Url;
 use path_clean::PathClean;
 use clap::{Parser,command,arg};
+
 use crate::shared::network::{config::HttpArgs,factory::TransportType};
 
+#[cfg_attr(not(any(feature = "local", feature = "tor")), non_exhaustive)]
 #[derive(Clone,Debug,Parser)]
 pub struct LocalArgs{
     ///Http url of file to download. 

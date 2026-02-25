@@ -8,7 +8,7 @@
 
 use clap::{ArgAction, Parser, Subcommand};
 use anyhow::Result;
-#[cfg(feature = "local")]
+#[cfg(any(feature = "local", feature= "tor"))]
 use features::save_to_local::{cli::LocalArgs,handler::handle};
 
 use tracing::Level;
@@ -16,6 +16,7 @@ use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberI
 use tracing_indicatif::IndicatifLayer;
 mod features;
 mod shared;
+
 #[derive(Clone,Parser)]
 #[command(version="0.1.0",about="A state-of-the-art, high performance Data Mover for embarrassingly parallel tasks.",long_about=None)]
 struct Cliant{
@@ -30,10 +31,16 @@ struct Cliant{
 }
 
 #[derive(Subcommand,Clone)]
+
+#[cfg_attr(not(any(feature = "local", feature = "tor")), non_exhaustive)] // Make this struct non exhaustive when non of the features are active.
 enum Commands{
     #[cfg(feature = "local")]
     ///Fetch data from a remote http server and save it content to the local storage.
     Download(LocalArgs),
+    
+    #[cfg(feature = "tor")]
+    ///Fetch data from a remote http server over the tor network and save it content to the local storage.
+    Tor(LocalArgs)
 }
 
 fn setup_tracing(args: &Cliant) {
@@ -82,6 +89,12 @@ async fn main()->Result<()>{
     match args.command{
         #[cfg(feature = "local")]
         Commands::Download(local_args)=>{
+            
+
+            handle(local_args).await?;
+        }
+        #[cfg(feature = "tor")]
+        Commands::Tor(local_args)=>{
             handle(local_args).await?;
         }
     }

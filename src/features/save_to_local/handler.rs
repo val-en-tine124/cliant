@@ -33,10 +33,7 @@ use super::cli::LocalArgs;
 use crate::shared::errors::CliantError;
 use crate::shared::fs::FsOps;
 use crate::shared::fs::local::{LocalFsBuilder, WriteToStdout};
-use crate::shared::network::{
-    DataTransport,
-    factory::{TransportType, handle_http},
-};
+use crate::shared::network::factory::{TransportType, handle_transport};
 use crate::shared::progress_tracker::{CliProgressTracker, ProgressTracker};
 use anyhow::{Context, Result};
 use bytes::Bytes;
@@ -94,11 +91,7 @@ pub async fn handle(args: LocalArgs) -> Result<()> {
     let url = args.url;
     let http_args = args.http_args;
     // Initialize transport layer
-    let transport = match args.transport {
-        TransportType::Http => {
-            handle_http(http_args, &TransportType::Http)
-        }
-    }?;
+    let transport = handle_transport(http_args, args.transport).await?;
 // Retrieve remote file metadata and initialize tracking
         let stream_result = transport.receive_data(url.clone()).await;
         let total_bytes = transport.total_bytes(url.clone()).await?;
