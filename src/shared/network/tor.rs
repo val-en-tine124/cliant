@@ -2,6 +2,7 @@
 use crate::shared::{errors::CliantError, network::DataTransport};
 
 use super::config::HttpArgs;
+use async_trait::async_trait;
 use bytes::Bytes;
 use tokio_stream::{Stream, StreamExt, wrappers::ReceiverStream};
 use tokio::{io::{AsyncRead, AsyncWrite}, sync::mpsc::channel};
@@ -19,6 +20,8 @@ use rustls::ClientConfig;
 use tokio_rustls::client::TlsStream;
 use rustls_pki_types::ServerName;
 use tokio_rustls::TlsConnector;
+
+use crate::shared::network::BoxedStream;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(250); // Make the tor bootstrap timeout explicit, to prevent early timeout.
 const CHANNEL_BUFFER_SIZE: usize = 256; // Create default  buffer size for backpressure
@@ -42,7 +45,7 @@ impl TorAdapter{
     /// Create a new `TorAdapter` with default timeout (30 seconds)
     #[instrument(name = "new_tor_http_adapter")]
     pub async fn new() -> Result<Self,CliantError> {
-        info!("Creating new TorAdapter with default timeout");
+        info!("Creating new TorAdapter with default timeout...");
         let tor_client = Self::bootstrap_tor(DEFAULT_TIMEOUT).await?;
         
         Ok(Self{
@@ -55,7 +58,7 @@ impl TorAdapter{
     async fn bootstrap_tor(timeout:Duration)->Result<TorClient<PreferredRuntime> ,CliantError>{
             // ── 1. Bootstrap a Tor client ─────────────────────────────────────────
         
-        info!("Bootstrapping Tor client");
+        info!("Bootstrapping Tor client...");
         let tor_config = TorClientConfig::default();
         let tor_client: TorClient<PreferredRuntime> = tokio::time::timeout(timeout, TorClient::create_bootstrapped(tor_config))
             .await
@@ -126,7 +129,7 @@ impl TorAdapter{
 
         if use_tls {
             // ── 3. TLS handshake over Tor stream ──────────────────────────────
-            info!("Performing TLS handshake with {}", host);
+            info!("Performing TLS handshake with {}...", host);
             let connector = TlsConnector::from(Self::tls_config());
 
             let server_name = ServerName::try_from(host)
@@ -176,7 +179,7 @@ impl TorAdapter{
         B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
     {
         // ── 4. HTTP/1.1 handshake ─────────────────────────────────────────────
-        info!("Establishing HTTP/1.1 connection");
+        info!("Establishing HTTP/1.1 connection...");
         let io_wrapped = TokioIo::new(io);
         
         let (mut sender, conn) = tokio::time::timeout(
@@ -241,12 +244,16 @@ impl TorAdapter{
     }
 }
 
+#[async_trait]
 impl DataTransport for TorAdapter {
     #[instrument(name = "receive_data", skip(self), fields(url = %source))]
     async fn receive_data(
         &self,
         source: Url,
-    ) -> Result<impl Stream<Item = Result<Bytes, CliantError>> + Unpin, CliantError> {
+    ) -> Result<
+        BoxedStream,
+        CliantError,
+    > {
         info!("Starting data download from {}", source);
 
         let host = source
@@ -318,7 +325,7 @@ impl DataTransport for TorAdapter {
             );
         });
 
-        Ok(ReceiverStream::new(rx))
+        Ok(Box::pin(ReceiverStream::new(rx)))
     }
     #[instrument(name = "total_bytes", skip(self), fields(url = %source))]
     async fn total_bytes(&self, source: Url) -> Result<Option<usize>, CliantError> {

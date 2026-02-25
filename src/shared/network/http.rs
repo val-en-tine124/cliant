@@ -1,4 +1,5 @@
 use std::time::Duration;
+use async_trait::async_trait;
 use tokio::sync::mpsc::channel;
 use tokio_stream::{Stream, wrappers::ReceiverStream};
 use anyhow::{Context, Result};
@@ -14,6 +15,7 @@ use reqwest_retry::{RetryTransientMiddleware, policies::ExponentialBackoff};
 
 
 use super::config::HttpArgs;
+use crate::shared::network::BoxedStream;
 use crate::shared::{errors::CliantError, network::DataTransport};
 
 
@@ -49,13 +51,16 @@ impl HttpAdapter {
         Ok(Self { client,username:http_args.username,password:http_args.password })
     }
 }
-
+#[async_trait]
 impl DataTransport for HttpAdapter {
     #[instrument(name="recieve_data",skip(self),fields(source))]
     async fn receive_data(
         &self,
         source: url::Url,
-    ) -> Result<impl Stream<Item = Result<Bytes, CliantError>>, CliantError>
+    ) -> Result<
+        BoxedStream,
+        CliantError,
+    >
     {
         debug!("Initializing channels for streaming data from source {}...",source.clone());
         let (tx, rx) = channel(256);
@@ -96,7 +101,7 @@ impl DataTransport for HttpAdapter {
                 return Err(CliantError::ReqwestMiddleware(err));
             }
         }
-        Ok(ReceiverStream::new(rx))
+        Ok(Box::pin(ReceiverStream::new(rx)))
     }
     #[instrument(name="total_bytes",skip(self),fields(source))]
     async fn total_bytes(&self,source:url::Url)->Result<Option<usize>,CliantError> {
