@@ -9,6 +9,8 @@ pub enum CliantError {
     #[error("Network connection error: {0}")]
     ReqwestMiddleware(#[from] reqwest_middleware::Error),
     
+    #[error("Tor Connection error: {0}")]
+    TorClient(String),
     
     #[error("Filesystem error: {0}")]
     Io(#[from] std::io::Error),
