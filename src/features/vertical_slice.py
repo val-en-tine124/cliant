@@ -15,8 +15,6 @@ def create_features(feature_name:str):
     for file in features_files:
         print(f"creating {file}...")
         base_path.joinpath(file).touch(exist_ok=True)
-
-create_features("custom_feature")
     
 def main():
     features=sys.argv[1:]
