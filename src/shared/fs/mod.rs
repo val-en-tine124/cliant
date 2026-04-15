@@ -1,6 +1,9 @@
 #[cfg(feature="local")]
 pub mod local;
 
+#[cfg(feature="gcp")]
+pub mod gcp;
+
 use bytes::Bytes;
 
 use crate::shared::errors::CliantError;

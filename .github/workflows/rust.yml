@@ -11,21 +11,23 @@ env:
 
 jobs:
   build:
-
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        features: [local, tor, gcp, all]
 
     steps:
     - uses: actions/checkout@v3
     - name: Rust Cache
       uses: Swatinem/rust-cache@v2
     - name: Build
-      run: cargo build --verbose
+      run: cargo build --verbose --features ${{ matrix.features }}
     - name: Run tests
-      run: cargo test --verbose
+      run: cargo test --verbose --features ${{ matrix.features }}
     - name: Check formatting
       run: cargo fmt -- --check
     - name: Run clippy
-      run: cargo clippy -- -D warnings
+      run: cargo clippy --features ${{ matrix.features }} -- -D warnings
     - name: Audit for security vulnerabilities
       run: cargo audit
 
@@ -39,7 +41,7 @@ jobs:
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
       - name: Build release
-        run: cargo build --release --verbose
+        run: cargo build --release --verbose --all-features
       - name: Upload Binary
         uses: softprops/action-gh-release@v1
         with:
