@@ -20,6 +20,34 @@ pub struct LocalArgs{
     #[arg(short='t',long,value_enum,default_value_t=TransportType::Http)]
     pub transport:TransportType,
 }
+
+#[cfg(feature = "tor")]
+#[derive(Clone,Debug,Parser)]
+pub struct TorArgs{
+    ///Http url of file to download. 
+    #[arg(value_parser=parse_url,)]
+    pub url:Url,
+    ///Path to save download.
+    #[arg(short='o',value_parser=parse_output_path)]
+    pub output:Option<PathBuf>,
+    #[command(flatten)]
+    pub http_args:HttpArgs,
+    ///Transport to use for send and receiving data. It can be http/https.
+    #[arg(short='t',long,value_enum,default_value_t=TransportType::Tor)]
+    pub transport:TransportType,
+}
+
+#[cfg(feature = "tor")]
+impl From<TorArgs> for LocalArgs {
+    fn from(tor_args: TorArgs) -> Self {
+        LocalArgs {
+            url: tor_args.url,
+            output: tor_args.output,
+            http_args: tor_args.http_args,
+            transport: tor_args.transport,
+        }
+    }
+}
 ///Perform path validation with this function,if path is a dir,
 /// this function will throw an Err,else it will return a string.
 /// 
