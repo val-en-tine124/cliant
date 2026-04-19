@@ -103,6 +103,7 @@ impl DataTransport for HttpAdapter {
         }
         Ok(Box::pin(ReceiverStream::new(rx)))
     }
+
     #[instrument(name="total_bytes",skip(self),fields(source))]
     async fn total_bytes(&self,source:url::Url)->Result<Option<usize>,CliantError> {
         debug!("getting total size of {}",source.clone());
@@ -133,13 +134,14 @@ impl DataTransport for HttpAdapter {
             );
             None
         };
-        
+        if size_info.is_none(){
+            warn!("Download size is unknown for url {}.",source.clone());
+        }else{
         debug!("Got download size {} bytes.",size_info.unwrap());
-        Ok(size_info)
-
     }
+    Ok(size_info)
 }
-
+}
 
 
 #[tokio::test]
@@ -154,7 +156,7 @@ async fn test_download() -> Result<()> {
         Ok(mut stream) => {
             let next_stream: std::result::Result<Option<Bytes>, CliantError>=stream.try_next().await;
             assert!(next_stream.is_ok());
-            assert!(next_stream.unwrap().is_some()); // safe to call unwrap here it won't panic.
+            assert!(next_stream.is_ok_and(|e|e.is_some())); // safe to call unwrap here it won't panic.
         }
 
         Err(err) => {
