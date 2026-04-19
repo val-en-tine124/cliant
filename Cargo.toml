@@ -13,8 +13,9 @@ keywords    = ["download","data"]
 [features]
 local=["dep:reqwest","dep:reqwest-tracing","dep:reqwest-retry","dep:reqwest-middleware"]
 tor=["dep:arti-client","dep:rustls-pki-types","dep:http-body-util","dep:tor-rtcompat","dep:hyper-util","dep:hyper","dep:webpki-roots","dep:tokio-rustls","dep:rustls"]
+gcp=[]
 default=["local"]
-all=["local","tor"]
+all=["local","tor","gcp"]
 
 
 
@@ -45,7 +46,7 @@ human-panic = "2.0.4"
 tracing-subscriber = { version = "0.3.20", features = ["fmt", "env-filter"] }
 derive_setters = "0.1.8"
 thiserror = {version="2.0.17"}
-opendal = {version="0.55.0",features=["services-fs"]}
+opendal = {version="0.55.0",features=["services-fs","services-gcs"]}
 secrecy = "0.10.3"
 path-clean = "1.0.1"
 tracing-indicatif = "0.3.14"

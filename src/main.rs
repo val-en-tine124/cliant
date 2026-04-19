@@ -10,6 +10,10 @@ use clap::{ArgAction, Parser, Subcommand};
 use anyhow::Result;
 #[cfg(any(feature = "local", feature= "tor"))]
 use features::save_to_local::{cli::LocalArgs,handler::handle};
+#[cfg(feature = "tor")]
+use features::save_to_local::cli::TorArgs;
+#[cfg(feature = "gcp")]
+use features::save_to_gcp::{cli::GcpArgs,handler::handle as handle_gcs};
 
 use tracing::Level;
 use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
@@ -32,7 +36,7 @@ struct Cliant{
 
 #[derive(Subcommand,Clone)]
 
-#[cfg_attr(not(any(feature = "local", feature = "tor")), non_exhaustive)] // Make this struct non exhaustive when non of the features are active.
+#[cfg_attr(not(any(feature = "local", feature = "tor",feature = "gcp")), non_exhaustive)] // Make this struct non exhaustive when non of the features are active.
 enum Commands{
     #[cfg(feature = "local")]
     ///Fetch data from a remote http server and save it content to the local storage.
@@ -40,7 +44,11 @@ enum Commands{
     
     #[cfg(feature = "tor")]
     ///Fetch data from a remote http server over the tor network and save it content to the local storage.
-    Tor(LocalArgs)
+    Tor(TorArgs),
+
+    #[cfg(feature = "gcp")]
+    ///Fetch data from a remote http server and save it content to the gcp storage.
+    Gcs(GcpArgs)
 }
 
 fn setup_tracing(args: &Cliant) {
@@ -94,8 +102,13 @@ async fn main()->Result<()>{
             handle(local_args).await?;
         }
         #[cfg(feature = "tor")]
-        Commands::Tor(local_args)=>{
+        Commands::Tor(tor_args)=>{
+            let local_args: LocalArgs = tor_args.into();
             handle(local_args).await?;
+        }
+        #[cfg(feature = "gcp")]
+        Commands::Gcs(gcp_args)=>{
+            handle_gcs(gcp_args).await?;
         }
     }
     Ok(())
