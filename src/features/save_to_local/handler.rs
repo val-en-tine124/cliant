@@ -248,7 +248,7 @@ mod tests {
         let output_path = temp_dir.dir_path().join("subdir").join("file.bin");
 
         // Create parent directory if needed
-        fs::create_dir_all(output_path.parent().unwrap()).await?;
+        fs::create_dir_all(output_path.parent().context(format!("Can't find the parent component of this path: {:?}",output_path.clone()))?).await?;
 
         let link = url::Url::parse("http://speedtest.tele2.net/1MB.zip")?;
 
