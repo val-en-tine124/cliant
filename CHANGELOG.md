@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Add fs module to slice creation
+- Add proper conditional compilation for local and tor(experimental) feature
+- Make tor a seperate experimental feature for conditional compilation, and improve cliant category
+- add conditional compilation for tor module
+- Make tor bootstrap timeout explicit
+- Add tests to test for TorAdapter funtionalities
+- Implement DataTransport for TorAdapter
+- Add methodsv"establish_connection" and "send_request" to establish connection to tor and make http request over tor.
+- implement TorAdapter initialization,tls config and tor bootstrapping
+- Draft http-over-tor implementation
+- Resolve module imports
+- Add new CliantError variant TorClient
+- create a tor module
+- Start Tor transport implementation
+
+### Changed
+- The Tor implementation is experimental and should be used with caution.
+
 ### Planned Features
 
 - Multiple concurrent downloads support
