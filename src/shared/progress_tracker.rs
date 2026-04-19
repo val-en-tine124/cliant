@@ -34,9 +34,14 @@ impl CliProgressTracker {
     pub fn new(total_bytes: Option<usize>,download_path:Option<PathBuf>) -> Result<Self,CliantError> {
         let progress = ProgressBar::new(total_bytes.unwrap_or(0) as u64);
         progress.set_style(ProgressStyle::with_template("[{elapsed_precise}] {bar:40.cyan/blue} {bytes}/{total_bytes} ({bytes_per_sec}) \n\n {msg}")
-    .unwrap()
+    .unwrap_or_else(|_| ProgressStyle::default_bar())
     .progress_chars("##-"));
-        let download_name=download_path.clone().unwrap_or("".into()).file_name().unwrap_or_default().to_string_lossy().to_string();
+        let download_name = download_path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .and_then(|name| name.to_str())
+            .unwrap_or("Unknown")
+            .to_string();
         Ok(Self {
             progress_bar: Arc::new(RwLock::new(progress)),
             download_path,
@@ -79,6 +84,8 @@ impl ProgressTracker for CliProgressTracker {
     }
     
     async fn start(&self) {
-        todo!()
+        info!("Starting download of: {}", self.download_name);
+        let progress = self.progress_bar.read().await;
+        progress.reset();
     }
 }
