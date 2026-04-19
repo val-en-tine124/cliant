@@ -23,7 +23,7 @@ use tokio_rustls::TlsConnector;
 
 use crate::shared::network::BoxedStream;
 
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(250); // Make the tor bootstrap timeout explicit, to prevent early timeout.
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(350); // Make the tor bootstrap timeout explicit, to prevent early timeout.
 const CHANNEL_BUFFER_SIZE: usize = 256; // Create default  buffer size for backpressure
 
 ///This trait has no method and is meant to prevent compiler error msg "two none auto traits in trait object"
